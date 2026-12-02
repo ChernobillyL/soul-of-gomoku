@@ -25,11 +25,16 @@ long long patternScore(int stones, int openEnds) {
     return 0;
 }
 
-long long scoreWindow(const Board& board, Move start, Move direction, Stone stone) {
+Stone stoneAt(const Board& board, Move cell, Move overlay, Stone overlayStone) {
+    return cell == overlay ? overlayStone : board.at(cell);
+}
+
+long long scoreWindow(const Board& board, Move start, Move direction, Stone stone,
+                     Move overlay = {-1, -1}, Stone overlayStone = Stone::Empty) {
     int stones = 0;
     for (int i = 0; i < 5; ++i) {
         const Move cell{start.row + i * direction.row, start.col + i * direction.col};
-        const Stone occupant = board.at(cell);
+        const Stone occupant = stoneAt(board, cell, overlay, overlayStone);
         if (occupant != Stone::Empty && occupant != stone) return 0;
         if (occupant == stone) ++stones;
     }
@@ -38,8 +43,8 @@ long long scoreWindow(const Board& board, Move start, Move direction, Stone ston
     int open = 0;
     const Move before{start.row - direction.row, start.col - direction.col};
     const Move after{start.row + 5 * direction.row, start.col + 5 * direction.col};
-    if (board.inBounds(before) && board.at(before) == Stone::Empty) ++open;
-    if (board.inBounds(after) && board.at(after) == Stone::Empty) ++open;
+    if (board.inBounds(before) && stoneAt(board, before, overlay, overlayStone) == Stone::Empty) ++open;
+    if (board.inBounds(after) && stoneAt(board, after, overlay, overlayStone) == Stone::Empty) ++open;
     return patternScore(stones, open);
 }
 
@@ -67,8 +72,7 @@ long long evaluateBoard(const Board& board, Stone perspective) {
 // 返回：该点的局部棋型收益（含中心偏好修正）；非法点返回 long long 最小值。
 // 实现：先复制棋盘模拟落子，再只检查经过 move 的五格窗口，避免全盘重算。
 long long evaluateMove(const Board& board, Move move, Stone stone) {
-    Board simulated = board;
-    if (!simulated.place(move, stone)) return std::numeric_limits<long long>::min();
+    if (!board.isEmpty(move)) return std::numeric_limits<long long>::min();
     long long score = 0;
     for (const Move direction : kDirections) {
         // 检查所有经过落点的五格窗口，识别跳棋型和不同方向的组合。
@@ -76,8 +80,8 @@ long long evaluateMove(const Board& board, Move move, Stone stone) {
             const Move start{move.row + offset * direction.row,
                              move.col + offset * direction.col};
             const Move end{start.row + 4 * direction.row, start.col + 4 * direction.col};
-            if (simulated.inBounds(start) && simulated.inBounds(end)) {
-                score += scoreWindow(simulated, start, direction, stone);
+            if (board.inBounds(start) && board.inBounds(end)) {
+                score += scoreWindow(board, start, direction, stone, move, stone);
             }
         }
     }
@@ -91,11 +95,17 @@ long long movePriority(const Board& board, Move move, Stone side) {
 }
 
 std::vector<Move> orderedCandidates(const Board& board, Stone side) {
-    std::vector<Move> moves = candidateMoves(board);
-    std::stable_sort(moves.begin(), moves.end(), [&](Move lhs, Move rhs) {
-        return movePriority(board, lhs, side) > movePriority(board, rhs, side);
-    });
-    if (moves.size() > kMaxBranching) moves.resize(kMaxBranching);
+    std::vector<std::pair<long long, Move>> scored;
+    for (const Move move : candidateMoves(board)) {
+        scored.emplace_back(movePriority(board, move, side), move);
+    }
+    std::stable_sort(scored.begin(), scored.end(),
+                     [](const auto& lhs, const auto& rhs) { return lhs.first > rhs.first; });
+
+    const std::size_t count = std::min(scored.size(), kMaxBranching);
+    std::vector<Move> moves;
+    moves.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) moves.push_back(scored[i].second);
     return moves;
 }
 
